@@ -41,7 +41,7 @@ const KEY = /^([a-z0-9]|space|up arrow|down arrow|left arrow|right arrow|any)$/;
 const RESERVED = new Set([
   ..."break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await as any boolean number string symbol undefined NaN Infinity arguments eval".split(" "),
   ...Object.keys(STACK), ...Object.keys(REPORT), ...Object.keys(HATS), ...Object.keys(MATHOP).filter((k) => !k.includes(".")),
-  ..."whenClicked onMessage repeat forever waitUntil showVariable hideVariable me Math String Number Boolean Array Object JSON Date game cloud".split(" "),
+  ..."whenClicked onMessage repeat forever waitUntil showVariable hideVariable me Math String Number Boolean Array Object JSON Date game cloud global".split(" "),
 ]);
 
 // precedence

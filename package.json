@@ -1,6 +1,6 @@
 {
   "name": "texttoscratch",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Write Scratch games in typed TypeScript and compile them to real Scratch blocks (.sb3).",
   "bin": {
     "tts": "dist/cli.js"

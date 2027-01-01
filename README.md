@@ -94,6 +94,7 @@ It's ordinary TypeScript, so a few rules map it onto Scratch.
 | TypeScript | Scratch |
 |---|---|
 | `let speed = 5` at the top of `Player.ts` | variable "for this sprite only" |
+| `global.score = 0` | global variable `score`: no declaration or import, use `global.score` in any file |
 | `export const game = { score: 0, lives: 3 }` | global variables `score`, `lives` (use `game.score++` from any file) |
 | `const GRAVITY = 0.5` | inlined constant |
 | `const items: number[] = []` | list (indexes are 0-based in code; the compiler adds 1) |
@@ -120,7 +121,7 @@ It's ordinary TypeScript, so a few rules map it onto Scratch.
 
 **Lists:** `push`, `insert(i, v)`, `remove(i)`, `pop`, `shift`, `unshift`, `splice(i, 1)`, `list[i]`, `list[i] = v`, `length`, `length = 0`, `indexOf`, `includes`, `showVariable(list)`.
 
-**Variables:** `showVariable(v)`, `hideVariable(v)`.
+**Variables:** `global.anything` (shared by every sprite), `showVariable(v)`, `hideVariable(v)`.
 
 **Pen:** `penDown`, `penUp`, `penClear`, `stamp`, `setPenColor("#hex")`, `setPenSize`, `changePenSize`, `setPenParam`, `changePenParam`.
 

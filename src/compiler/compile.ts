@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { globalName, GlobalInfo } from "./globals";
 import { Arg, HATS, MATHOP, PROPS, REPORT, SHADOW, Slot, Spec, STACK } from "./api";
 
 /** code: set on TypeScript type errors (editors show those already), unset on TextToScratch compile errors */
@@ -15,6 +16,9 @@ class CErr extends Error {
   constructor(public node: ts.Node, msg: string) { super(msg); }
 }
 const fail = (node: ts.Node, msg: string): never => { throw new CErr(node, msg); };
+
+/** Ids are built from names; the VM rewrites these characters in monitor ids, which would detach a monitor from its variable. */
+const safeId = (s: string) => s.replace(/[<>&'"]/g, (c) => `_${c.charCodeAt(0)}_`);
 
 const MUT = (o: Record<string, string>) => ({ tagName: "mutation", children: [], ...o });
 const isExported = (n: ts.Node) => !!ts.getCombinedModifierFlags(n as ts.Declaration) && (ts.getCombinedModifierFlags(n as ts.Declaration) & ts.ModifierFlags.Export) !== 0;
@@ -52,7 +56,29 @@ export class Ctx {
   extensions = new Set<string>();
   /** Library modules (engine, src/lib): their functions and state are compiled into each sprite that uses them. */
   libs = new Set<ts.SourceFile>();
+  /** `global.score`: by name. Names also declared with `export` are that same variable. */
+  shared = new Map<string, VarInfo>();
   constructor(public checker: ts.TypeChecker) {}
+
+  /** Create the variables behind `global.x`. Runs after every exported variable is known and before sprite variables
+   *  are named. `existing` is the stage of a project without a Stage.ts: its variables are reused, not duplicated. */
+  addShared(globals: Map<string, GlobalInfo>, existing?: any) {
+    for (const [d, v] of this.globals) {
+      const n = (d as any).name;
+      if (n && ts.isIdentifier(n) && !this.shared.has(n.text)) this.shared.set(n.text, v);
+    }
+    for (const [name, g] of globals) {
+      if (this.shared.has(name)) continue;
+      const old = (Object.entries(existing?.[g.list ? "lists" : "variables"] ?? {}) as [string, any][]).find(([, v]) => v[0] === name);
+      const id = old?.[0] ?? "g_" + name;
+      const start = g.list ? [] : g.type === "string" ? "" : g.type === "boolean" ? false : 0;
+      // a variable made in Scratch keeps its value; one made by an earlier build starts fresh
+      const info: VarInfo = { name, id, list: g.list, value: old && !id.startsWith("g_") ? old[1][1] : start, global: true, cloud: !!old?.[1][2] };
+      this.globalNames.add(name);
+      this.shared.set(name, info);
+      this.globals.set(info as any, info); // registered so it is written to the project
+    }
+  }
 
   isLib(node: ts.Node) { return this.libs.has(node.getSourceFile()); }
   modName(node: ts.Node) { return node.getSourceFile().fileName.split("/").pop()!.replace(/\.ts$/, ""); }
@@ -115,6 +141,24 @@ export class Target {
     }
   }
 
+  /** `global.score = 5` at the top level of a file: the variable's starting value. */
+  private sharedInit(st: ts.Statement): ts.BinaryExpression | undefined {
+    const e = ts.isExpressionStatement(st) ? st.expression : undefined;
+    return e && ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken && globalName(e.left) ? e : undefined;
+  }
+  declareShared() {
+    for (const st of this.file.statements) {
+      const e = this.sharedInit(st);
+      if (e) this.guard(() => {
+        const v = this.varRef(e.left);
+        const value = this.initValue(e.right);
+        if (value === undefined) fail(e.right, "Starting values must be literals or constants; assign other values inside whenFlag()");
+        if (v.cloud && typeof value !== "number") fail(e.right, "Cloud variables can only hold numbers");
+        v.value = value;
+      });
+    }
+  }
+
   // `/** @name nextCostume # */ let nextCostume = 0;` keeps a Scratch name that isn't a valid identifier
   private declareVar(d: ts.VariableDeclaration, isConst: boolean, global: boolean) {
     if (!ts.isIdentifier(d.name)) fail(d, "Destructuring is not supported");
@@ -132,7 +176,7 @@ export class Target {
         if (cloud && !(typeof v === "number" || /^-?\d+(\.\d+)?$/.test(String(v)))) fail(p, "Cloud variables can only hold numbers");
         const base = (p.name as ts.Identifier).text;
         const info: VarInfo = { name: this.unique(scratchName(p) ?? (cloud ? `☁ ${base}` : base), global), id: "", list: Array.isArray(v), value: v, global, cloud };
-        info.id = (global ? "g_" : this.prefix + "v_") + info.name.replace("☁ ", "cloud_");
+        info.id = safeId((global ? "g_" : this.prefix + "v_") + info.name.replace("☁ ", "cloud_"));
         (global ? this.ctx.globals : this.vars).set(p, info);
       }
       return;
@@ -142,7 +186,7 @@ export class Target {
     const list = Array.isArray(val) || this.isArray(d);
     if (isConst && !list && val !== undefined) return void this.ctx.consts.set(d, val);
     const info: VarInfo = { name: this.unique(scratchName(d) ?? name, global), id: "", list, value: val ?? (list ? [] : 0), global };
-    info.id = (global ? "g_" : this.prefix + "v_") + info.name;
+    info.id = safeId((global ? "g_" : this.prefix + "v_") + info.name);
     (global ? this.ctx.globals : this.vars).set(d, info);
   }
 
@@ -260,7 +304,7 @@ export class Target {
     const inst: Instance = { name: objName, cls, fields: new Map(), global };
     for (const [field, v] of values) {
       const info: VarInfo = { name: this.unique(`${objName}.${field}`, global), id: "", list: Array.isArray(v), value: v, global };
-      info.id = (global ? "g_" : this.prefix + "v_") + info.name;
+      info.id = safeId((global ? "g_" : this.prefix + "v_") + info.name);
       inst.fields.set(field, info);
       (global ? this.ctx.globals : this.vars).set(info as any, info); // registered so it is written to the project
     }
@@ -356,6 +400,7 @@ export class Target {
         if (ts.isFunctionDeclaration(st)) return this.compileProc(st, this.procs.get(st)!, null);
         if (ts.isClassDeclaration(st)) return; // compiled per object, when its methods are used
         if (ts.isExpressionStatement(st) && ts.isCallExpression(st.expression)) return this.compileHat(st.expression);
+        if (this.sharedInit(st)) return; // see declareShared
         if (ts.isVariableStatement(st) || ts.isImportDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isExportDeclaration(st)) return;
         fail(st, "Top-level code must be a declaration, function, class, or event like whenFlag(() => { ... })");
       });
@@ -526,6 +571,8 @@ export class Target {
     if (!decl) return undefined;
     const known = this.ctx.globals.get(decl) ?? this.vars.get(decl);
     if (known) return known;
+    if (ts.isPropertySignature(decl) && ts.isInterfaceDeclaration(decl.parent) && decl.parent.name.text === "GlobalVars" && ts.isIdentifier(decl.name))
+      return this.ctx.shared.get(decl.name.text);
     const lib = this.ctx.isLib(decl);
     if (!lib && decl.getSourceFile() !== this.file) return undefined;
     // library state object (`export const view = { ... }`): shared globals, created the first time any sprite uses them

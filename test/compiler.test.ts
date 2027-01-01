@@ -199,3 +199,68 @@ whenFlag(() => {
   for (const b of Object.values(blocks) as any[])
     for (const k of hex) if (b.inputs?.[k]) assert.notEqual(blocks[b.inputs[k][1]]?.opcode, "data_variable", `${b.opcode}.${k}`);
 });
+
+// ---------- global.x ----------
+
+test("global.x needs no declaration: shared by every sprite, typed from its values", async () => {
+  const r = await run({
+    "Player.ts": `
+      global.score = 5;
+      let speed = 2;
+      whenFlag(() => {
+        global.score += speed;
+        global.title = "hi";
+        global.title += "!";
+        global.items.push(4);
+        global.items.push(7);
+        global.won = global.score > 6;
+        showVariable(global.score);
+        broadcast("go");
+      });`,
+    "Enemy.ts": `onMessage("go", () => { global.score++; global.sum = global.items[1] + global.items.length; });`,
+  }, 10);
+  assert.equal(r.g("score"), 8);
+  assert.equal(r.g("title"), "hi!");
+  assert.equal(r.g("won"), true);
+  assert.equal(r.g("sum"), 9);
+  assert.deepEqual(r.g("items").map(Number), [4, 7]);
+  assert.match(r.res.types, /score: number; /);
+  assert.match(r.res.types, /items: number\[\]; /);
+  assert.equal(r.vm.runtime._monitorState.get("g_score")?.get("visible"), true);
+});
+
+test("global.x is the same variable as an exported one, and stays apart from a sprite's own", async () => {
+  const r = await run({
+    "Stage.ts": `export const game = { score: 1 }; whenFlag(() => { game.score += 1; });`,
+    "Player.ts": `let hp = 1; whenFlag(() => { wait(0.05); global.score += 10; hp = 2; global.hp = 50; });`,
+  }, 0, 300);
+  assert.equal(r.g("score"), 12);
+  assert.equal(Number(r.g("hp")), 50);
+  assert.equal(Object.keys(r.vm.runtime.getTargetForStage().variables).filter((id) => /score/.test(id)).length, 1);
+});
+
+test("global.x mistakes are reported", () => {
+  const msg = (code: string) => compile({ "Player.ts": code }).diagnostics.map((d) => d.message).join("\n");
+  assert.match(msg(`whenFlag(() => { global.score = 1; say(global.scroe); });`), /'scroe' does not exist/);
+  assert.match(msg(`global.x = random(1, 2);`), /Starting values must be literals/);
+});
+
+test("your own variable named `global` still works", async () => {
+  const r = await run({ "Stage.ts": `export const global = { a: 1 }; whenFlag(() => { global.a += 2; });`, "P.ts": `import { global } from "./Stage"; let b = 0; whenFlag(() => { b = 1; global.a += 0; });` });
+  assert.equal(r.g("a"), 3);
+});
+
+test("without a Stage.ts, global.x reuses the project's own variable and survives rebuilds", () => {
+  const base = emptyProject();
+  base.json.targets[0].variables = { "k1`x": ["score", 42] };
+  base.json.targets[0].lists = { L1: ["names", ["a"]] };
+  const sources = { "Player.ts": `whenFlag(() => { global.score += 1; global.names.push("b"); global.extra = 1; });` };
+  const one = build({ sources, base }, libs);
+  assert.deepEqual(one.diagnostics, []);
+  const two = build({ sources, base: one.sb3! }, libs);
+  for (const r of [one, two]) {
+    const stage = r.sb3!.json.targets[0];
+    assert.deepEqual(stage.variables, { "k1`x": ["score", 42], g_extra: ["extra", 0] });
+    assert.deepEqual(stage.lists, { L1: ["names", ["a"]] });
+  }
+});

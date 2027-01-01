@@ -15,6 +15,7 @@ let images: Record<string, Uint8Array> = {};
 let current: string | null = null;
 let lastBuild: Uint8Array | null = null;
 const models = new Map<string, any>();
+let typesTimer: ReturnType<typeof setTimeout> | undefined;
 
 const SKELETON = (name: string) =>
   name === "Stage"
@@ -114,7 +115,11 @@ function modelFor(file: string) {
   let m = models.get(file);
   if (!m) {
     m = monaco.editor.getModel(uri(file)) ?? monaco.editor.createModel(files[file], "typescript", uri(file));
-    m.onDidChangeContent(() => { files[file] = m.getValue(); });
+    m.onDidChangeContent(() => {
+      files[file] = m.getValue();
+      clearTimeout(typesTimer);
+      typesTimer = setTimeout(refreshTypes, 300); // a new `global.x` becomes known to every file
+    });
     models.set(file, m);
   }
   return m;
@@ -140,10 +145,14 @@ function removeFile(file: string) {
 }
 
 let typesLib: any;
+let typesText = "";
 function refreshTypes() {
+  const text = typesFor(base.json, targetNames(), Object.keys(images), files);
+  if (text === typesText) return;
+  typesText = text;
   const ts = monaco.typescript ?? monaco.languages.typescript;
   typesLib?.dispose();
-  typesLib = ts.typescriptDefaults.addExtraLib(typesFor(base.json, targetNames(), Object.keys(images)), "file:///sprites.d.ts");
+  typesLib = ts.typescriptDefaults.addExtraLib(text, "file:///sprites.d.ts");
 }
 
 function loadProject(sb3: Sb3) {
@@ -280,7 +289,8 @@ function boot() {
     };
     const ts = monaco.typescript ?? monaco.languages.typescript;
     ts.typescriptDefaults.setCompilerOptions({
-      target: ts.ScriptTarget.ES5, lib: ["lib.es5.d.ts"], // raw option: file name, not the tsconfig alias strict: true, noEmit: true, moduleDetection: 3,
+      target: ts.ScriptTarget.ES5, lib: ["lib.es5.d.ts"], // raw option: file name, not the tsconfig alias
+      strict: true, noEmit: true, moduleDetection: 3,
       module: ts.ModuleKind.ESNext, moduleResolution: 100, allowNonTsExtensions: true, types: [],
       baseUrl: "file:///", paths: { "tts/*": ["engine/*"] },
     });

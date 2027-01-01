@@ -42,7 +42,7 @@ whenFlag(() => {
 ```
 
 Each file is one sprite (`Stage.ts` is the stage). `whenFlag`, `forever`, `keyPressed` and `touching` are Scratch blocks.
-`me` is the current sprite, and `game` is shared state that every sprite can read and change.
+`me` is the current sprite, and `game` is shared state that every sprite can read and change. For a quick shared variable, just write `global.score`: no declaration or import.
 
 Ready? **[Install the extension](./install.md)**, then follow the **[platformer tutorial](./platformer.md)**.
 

@@ -131,11 +131,11 @@ export function writeTypings(dir: string, L: Libs, types: string) {
   for (const [f, s] of Object.entries(L.engine!)) writeIfChanged(path.join(dir, ".tts", "engine", f), s);
 }
 
-/** Refresh typings without compiling (sprite / costume / sound name unions). */
+/** Refresh typings without compiling (sprite / costume / sound names, `global` variables). */
 export async function updateTypings(dir: string, L: Libs) {
   const { sources, images, base } = await readDir(dir);
   const names = Object.keys(sources).filter((f) => !f.includes("/")).map((f) => f.replace(/\.ts$/, ""));
-  writeTypings(dir, L, typesFor(base.json, [...names, ...Object.keys(images).map((p) => p.split("/")[0])], Object.keys(images)));
+  writeTypings(dir, L, typesFor(base.json, [...names, ...Object.keys(images).map((p) => p.split("/")[0])], Object.keys(images), sources));
 }
 
 export interface DirBuild { ok: boolean; diagnostics: (Diag & { path: string })[]; target?: string; bytes?: Uint8Array }

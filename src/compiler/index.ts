@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { findGlobals, globalTypes } from "./globals";
 import { Ctx, Diag, Target } from "./compile";
 import { emptyProject, IMAGE_EXT, makeCostume, makeSound, newSprite, Sb3, SOUND_EXT } from "./project";
 
@@ -23,8 +24,8 @@ const SOURCE_HEADER = "TextToScratch source — edit with the TextToScratch edit
 
 const q = (names: Iterable<string>) => [...new Set(names)].map((n) => JSON.stringify(n)).join(" | ") || "never";
 
-/** Generated typings: asset and sprite names as string-literal unions. */
-export function typesFor(json: any, extraSprites: string[] = [], images: string[] = []): string {
+/** Generated typings: asset and sprite names as string-literal unions, and the `global.x` variables the sources use. */
+export function typesFor(json: any, extraSprites: string[] = [], images: string[] = [], sources: Record<string, string> = {}): string {
   const sprites = json.targets.filter((t: any) => !t.isStage);
   const stage = json.targets.find((t: any) => t.isStage);
   const names = (exts: string[], folder: (f: string) => boolean) =>
@@ -34,6 +35,7 @@ export function typesFor(json: any, extraSprites: string[] = [], images: string[
     `type CostumeName = ${q([...sprites.flatMap((t: any) => t.costumes.map((c: any) => c.name)), ...names(IMAGE_EXT, (f) => f !== "Stage")])};`,
     `type BackdropName = ${q([...stage.costumes.map((c: any) => c.name), ...names(IMAGE_EXT, (f) => f === "Stage")])};`,
     `type SoundName = ${q([...json.targets.flatMap((t: any) => t.sounds.map((s: any) => s.name)), ...names(SOUND_EXT, () => true)])};`,
+    globalTypes(findGlobals(sources, json)),
     "",
   ].join("\n");
 }
@@ -66,13 +68,33 @@ export function sourcesOf(json: any): Record<string, string> | null {
   try { return JSON.parse(text); } catch { return null; }
 }
 
+/** The base project's monitors (position, size, normal/large/slider, slider range, visibility) for the built project.
+ *  Compiled variables get new ids, so variable and list monitors are matched by sprite and name; those without a variable are dropped. */
+function keepMonitors(json: any, base: any): any[] {
+  const seen = new Set<string>();
+  return (json.monitors ?? []).flatMap((m: any) => {
+    const list = m.opcode === "data_listcontents";
+    if (!list && m.opcode !== "data_variable") return [m];
+    const param = list ? "LIST" : "VARIABLE";
+    const varsOf = (p: any) => p.targets.find((t: any) => (m.spriteName ? t.name === m.spriteName : t.isStage))?.[list ? "lists" : "variables"] ?? {};
+    const name: string = varsOf(base)[m.id]?.[0] ?? m.params?.[param];
+    const vars = (Object.entries(varsOf(json)) as [string, any][]).reverse(); // the code's own variables come last
+    const hit = vars.find(([, v]) => v[0] === name)
+      // the compiler numbers a name that's already taken (a list and a variable can share one in Scratch)
+      ?? vars.find(([, v]) => v[0].startsWith(name + "_") && /^\d+$/.test(v[0].slice(name.length + 1)));
+    if (!hit || seen.has(hit[0])) return [];
+    seen.add(hit[0]);
+    return [{ ...m, id: hit[0], params: { ...m.params, [param]: hit[1][0] } }];
+  });
+}
+
 export function build(input: BuildInput, libs: Libs): BuildResult {
   const json = structuredClone(input.base.json);
   const files = { ...input.base.files };
   const images = input.images ?? {};
   // "Player.ts" is a sprite; files in folders ("lib/math.ts") are shared libraries
   const names = Object.keys(input.sources).filter((f) => !f.includes("/")).map((f) => f.replace(/\.ts$/, ""));
-  const types = typesFor(json, [...names, ...Object.keys(images).map((p) => p.split("/")[0])], Object.keys(images));
+  const types = typesFor(json, [...names, ...Object.keys(images).map((p) => p.split("/")[0])], Object.keys(images), input.sources);
 
   // ---- type check ----
   const vfs = new Map<string, string>([["/lib.es5.d.ts", libs.es5], ["/scratch.d.ts", libs.scratch], ["/sprites.d.ts", types]]);
@@ -106,7 +128,9 @@ export function build(input: BuildInput, libs: Libs): BuildResult {
   for (const sf of program.getSourceFiles()) if (sf.fileName.startsWith("/engine/") || sf.fileName.startsWith("/src/lib/")) ctx.addLib(sf);
   const targets = names.map((name, i) => new Target(ctx, name, name === "Stage", program.getSourceFile("/src/" + name + ".ts")!, `t${i}_`));
   targets.forEach((t) => t.declare(1));
+  ctx.addShared(findGlobals(input.sources, json), names.includes("Stage") ? undefined : json.targets.find((t: any) => t.isStage));
   targets.forEach((t) => t.declare(2));
+  targets.forEach((t) => t.declareShared());
   targets.forEach((t) => t.compile());
   if (ctx.diags.length) return { sb3: null, diagnostics: ctx.diags, types };
 
@@ -163,6 +187,9 @@ export function build(input: BuildInput, libs: Libs): BuildResult {
   const stageLocal = stageTarget?.variables(false) ?? { variables: {}, lists: {} };
   stage.variables = { ...(stageTarget ? {} : stage.variables), ...stageLocal.variables, ...g.variables };
   stage.lists = { ...(stageTarget ? {} : stage.lists), ...stageLocal.lists, ...g.lists };
+  // a name that changed between variable and list must not leave its old self behind under the same id
+  for (const id of Object.keys(g.variables)) delete stage.lists[id];
+  for (const id of Object.keys(g.lists)) delete stage.variables[id];
   stage.broadcasts = { ...stage.broadcasts, ...Object.fromEntries([...ctx.broadcasts].map(([n, id]) => [id, n])) };
   stage.comments = {
     ...(stageTarget ? {} : Object.fromEntries(Object.entries(stage.comments ?? {}).filter(([, c]) => !isSourceComment(c)))),
@@ -170,9 +197,7 @@ export function build(input: BuildInput, libs: Libs): BuildResult {
   };
   json.extensions = [...new Set([...(json.extensions ?? []), ...ctx.extensions])];
 
-  // drop monitors whose variable no longer exists
-  const ids = new Set(json.targets.flatMap((t: any) => [...Object.keys(t.variables), ...Object.keys(t.lists)]));
-  json.monitors = (json.monitors ?? []).filter((m: any) => !["data_variable", "data_listcontents"].includes(m.opcode) || ids.has(m.id));
+  json.monitors = keepMonitors(json, input.base.json);
   // the VM's "show variable" only toggles an existing monitor, so declare one (hidden) per shown variable
   for (const t of targets)
     for (const v of t.monitored) {
