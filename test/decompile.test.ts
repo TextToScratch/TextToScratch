@@ -244,3 +244,48 @@ test("renamed variables keep their Scratch names and long numbers keep every dig
   for (const n of ["nextCostume #", "☁ 4HUJ", "Player Y"]) assert.ok(names.some((v) => v[0] === n), `${n} kept`);
   assert.equal(String(names.find((v) => v[0] === "☁ 4HUJ")![1]), "163440122104051423939493453364121301");
 });
+
+test("monitors keep their position, size, type and slider range through blocks -> text -> sb3", async () => {
+  const sb3 = emptyProject();
+  const hero = newSprite("Hero", 1), foe = newSprite("Foe", 2);
+  sb3.files[hero.file[0]] = hero.file[1];
+  sb3.json.targets.push(hero.target, foe.target);
+  sb3.json.targets[0].variables = { "a`1": ["my score", 3], b2: ["a<b & 'c'", 1], c3: ["☁ best", 9, true], d4: ["same", 1] };
+  sb3.json.targets[0].lists = { l1: ["items", ["x", "y"]], l2: ["same", ["z"]] };
+  hero.target.variables = { h1: ["speed", 5] } as any;
+  foe.target.variables = { f1: ["speed", 6] } as any;
+  const mon = (id: string, name: string, mode: string, x: number, y: number, extra: any = {}) => ({
+    id, mode, opcode: mode === "list" ? "data_listcontents" : "data_variable", params: { [mode === "list" ? "LIST" : "VARIABLE"]: name },
+    spriteName: null, value: mode === "list" ? [] : 0, width: 0, height: 0, x, y, visible: true, sliderMin: 0, sliderMax: 100, isDiscrete: true, ...extra,
+  });
+  sb3.json.monitors = [
+    mon("a`1", "my score", "large", 200, 30),
+    mon("b2", "a<b & 'c'", "slider", 10, 300, { sliderMin: -5, sliderMax: 7.5, isDiscrete: false }),
+    mon("c3", "☁ best", "default", 77, 88, { visible: false }),
+    mon("d4", "same", "large", 1, 2),
+    mon("l2", "same", "list", 3, 4, { width: 50, height: 60 }),
+    mon("l1", "old list name", "list", 300, 100, { width: 120, height: 210 }), // Scratch can save a renamed list's old name
+    mon("h1", "speed", "slider", 5, 60, { spriteName: "Hero" }),
+    mon("f1", "speed", "large", 6, 90, { spriteName: "Foe" }),
+    { id: "timer", mode: "large", opcode: "sensing_timer", params: {}, spriteName: null, value: 0, width: 0, height: 0, x: 9, y: 9, visible: true },
+    mon("gone", "deleted", "default", 0, 0),
+  ];
+  const look = ({ id, params, value, ...rest }: any) => rest;
+  const want = sb3.json.monitors.slice(0, -1).map(look);
+  const first = roundTrip(sb3).sb3;
+  assert.deepEqual(first.json.monitors.map(look), want);
+  // building again (the editor builds on its last result) changes nothing, even when files are renumbered
+  const { sources } = decompile(first.json);
+  const again = build({ sources: { "New.ts": `let speed = 1;`, ...sources }, base: first }, libs).sb3!;
+  assert.deepEqual(again.json.monitors.map(look), want);
+
+  // the real VM ties every monitor to an existing variable with the right value
+  const vm = await runSb3(again, 3);
+  const state = [...vm.runtime._monitorState.values()].map((m: any) => m.toJS());
+  const at = (x: number, y: number) => state.find((m: any) => m.x === x && m.y === y);
+  assert.deepEqual([at(200, 30).mode, Number(at(200, 30).value)], ["large", 3]);
+  assert.deepEqual([at(10, 300).mode, at(10, 300).sliderMin, at(10, 300).sliderMax, Number(at(10, 300).value)], ["slider", -5, 7.5, 1]);
+  assert.deepEqual([at(300, 100).width, at(300, 100).height, at(300, 100).value], [120, 210, ["x", "y"]]);
+  assert.equal(Number(at(5, 60).value), 5);
+  assert.equal(Number(at(6, 90).value), 6);
+});

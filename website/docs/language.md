@@ -19,6 +19,7 @@ Code at the top level of a file can only *declare* things: variables, functions,
 
 ```ts
 let speed = 5;                          // "for this sprite only" variable
+global.score = 0;                       // global variable: score
 export const game = { score: 0 };       // global variables: score
 const GRAVITY = 0.8;                    // constant, inlined (no variable)
 const items: string[] = [];             // list
@@ -27,6 +28,7 @@ const items: string[] = [];             // list
 | Code | Scratch |
 |---|---|
 | `let x = 0` at the top of a sprite file | variable *for this sprite only* (every clone gets its own copy) |
+| `global.score = 0` | global variable `score` ("for all sprites"), used as `global.score` from any file |
 | `export const state = { a: 0, b: "" }` | global variables `a` and `b`, used as `state.a` from any file |
 | `export let x = 0` | global variable (only the file that declares it can assign it) |
 | `const N = 5` | inlined literal |
@@ -35,9 +37,31 @@ const items: string[] = [];             // list
 
 Initial values must be literals or constants (`let x = START_X`). They're saved in the project as the variable's starting value.
 
-### Using shared state
+### Global variables
 
-TypeScript doesn't let other files assign to an imported `let`, so share state through an object:
+Write `global.` and a name. There is nothing to declare, export or import, and every sprite can read and change it:
+
+```ts title="Player.ts"
+global.score = 0;            // optional: the starting value saved in the project
+
+whenClicked(() => { global.score++; });
+```
+
+```ts title="Enemy.ts"
+onMessage("hit", () => {
+  global.score -= 5;
+  global.log.push("hit");    // used like a list, so it is a list
+});
+```
+
+- The type comes from the values you assign anywhere in the project. If they disagree (or can't be told), it's `any`.
+- Reading a name that is never assigned is an error, so typos in reads are caught. Assigning to a typo creates a new variable.
+- A starting value is a plain `global.name = value` at the top level of any one file. Without one, variables start at `0`, `""`, `false` or an empty list.
+- Global variables declared the other way (below) are included: `global.lives` and `game.lives` are the same variable.
+
+### Shared state objects
+
+You can also declare globals as an object, which keeps them together with fixed types. Other files import it:
 
 ```ts title="Stage.ts"
 export const game = { score: 0, lives: 3 };

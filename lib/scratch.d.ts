@@ -173,6 +173,13 @@ declare function acos(x: number): number;
 declare function atan(x: number): number;
 
 // ---------- variables / lists ----------
+/** Filled in from your code: one property per `global.name` you assign. */
+interface GlobalVars {}
+/**
+ * Variables shared by every sprite ("for all sprites"). No declaration or import: assign one and use it anywhere.
+ * `global.score = 0` at the top level of a file sets its starting value.
+ */
+declare const global: GlobalVars;
 /** show variable / list monitor on the stage, e.g. `showVariable(game.score)` */
 declare function showVariable(variable: Value | Value[]): void;
 /** hide variable / list monitor */

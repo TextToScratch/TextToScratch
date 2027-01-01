@@ -105,7 +105,7 @@ async function ensureTypings(dir: string) {
   try { await updateTypings(dir, L); } catch (e: any) { output.appendLine(`typings for ${dir}: ${e.message}`); }
 }
 
-// costume / sound / sprite files changed: refresh name unions and the sprites view
+// costume / sound / sprite files changed: refresh typings and the sprites view
 function watcher() {
   const w = vscode.workspace.createFileSystemWatcher("**/src/**");
   let timer: NodeJS.Timeout | undefined;
@@ -120,7 +120,7 @@ function watcher() {
   };
   w.onDidCreate(changed);
   w.onDidDelete(changed);
-  w.onDidChange((u) => { if (!u.fsPath.endsWith(".ts")) changed(u); }); // edited art/sounds
+  w.onDidChange(changed); // edited art/sounds, or code that uses a new `global.x`
   return w;
 }
 

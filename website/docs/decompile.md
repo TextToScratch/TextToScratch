@@ -23,7 +23,7 @@ Already have a project made with blocks? TextToScratch can turn it into TypeScri
 | Operators | `+ - * / %`, `< > === <= >= !==`, `&& \|\| !` with the right brackets; join becomes a template string |
 | Motion / looks / sound / pen / sensing | the [API](./reference.md) functions and `me.x`, `me.size`, `me.visible = false`, ... |
 | "For this sprite only" variables and lists | `let score = 0;` / `let items: string[] = [];` at the top of the sprite file |
-| "For all sprites" variables and lists | properties of `export const game = { ... }` in `Stage.ts`, used as `game.score` (cloud variables go in `/** @cloud */ export const cloud`) |
+| "For all sprites" variables and lists | properties of `export const game = { ... }` in `Stage.ts`, used as `game.score`, or `global.score` without an import (cloud variables go in `/** @cloud */ export const cloud`) |
 | List blocks | `push`, `insert`, `remove`, `pop`, `list[i]`, `length`, `indexOf`, `includes` — Scratch's 1-based positions become 0-based indexes |
 | Custom blocks | functions with typed parameters (`number`, `string`, `boolean`); "run without screen refresh" becomes `/** @warp */` |
 | Comments attached to blocks | `//` comments |
@@ -36,5 +36,6 @@ Variable types are inferred from how each variable is used; one that holds both 
 - **Extension blocks other than pen** (music, video, text to speech, ...) and a few rarely used blocks become `// unsupported: <opcode>` comments.
 - **Unknown hat blocks** (like *when touching*) keep their script as a function that nothing calls.
 - **Loose blocks** that aren't under a hat are dropped (they never run).
-- **Clean-up**: block positions, variable monitors on the stage, and the exact shape of some blocks (e.g. `Math.round` of a mod) are rebuilt by the compiler, so the blocks you get back look a little different but behave the same.
+- **Clean-up**: block positions and the exact shape of some blocks (e.g. `Math.round` of a mod) are rebuilt by the compiler, so the blocks you get back look a little different but behave the same.
+- **Variable monitors** on the stage keep their position, size, look (normal, large or slider) and slider range, as long as the variable keeps its name.
 - Projects made with TextToScratch convert too, but constants are inlined, `cond ? a : b` shows up as an `if` into a temporary variable, and function return values show up as the hidden `__ret` variable.
